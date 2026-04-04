@@ -161,6 +161,12 @@ Returns aggregated metrics as JSON:
 - **bouncedUsers:** logical users with exactly one `display` event and no `buy` events.
 - **crossDeviceUsers:** logical users with at least one `webpage` event and at least one `appscreen` event.
 
+## AI usage
+
+Generative AI was used selectively as a support tool during the development of this assignment, mainly for reviewing design options, exploring edge cases, and refining parts of the code and tests.
+
+The final solution, including the architecture, implementation choices, validation rules, and performance verification, was reviewed manually end to end. I can explain all parts of the submitted code and the reasoning behind them.
+
 ## Run
 
 ```bash
