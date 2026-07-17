@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"contentsquare/internal/application"
-	"contentsquare/internal/domain"
+	"github.com/azamir911/identity-reconciliation-service/internal/application"
+	"github.com/azamir911/identity-reconciliation-service/internal/domain"
 )
 
 // Handler serves HTTP for collect, update, and metrics.
