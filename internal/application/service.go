@@ -1,8 +1,8 @@
 package application
 
 import (
-	"contentsquare/internal/domain"
-	"contentsquare/internal/infrastructure"
+	"github.com/azamir911/identity-reconciliation-service/internal/domain"
+	"github.com/azamir911/identity-reconciliation-service/internal/infrastructure"
 )
 
 // Service provides the application layer entry points used by the API layer.
