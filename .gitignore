@@ -1,0 +1,16 @@
+bin/
+coverage.out
+*.test
+*.prof
+
+.env
+.env.*
+
+.DS_Store
+.idea/
+.vscode/
+
+.cursor/
+.claude/
+.ai/
+openspec/
