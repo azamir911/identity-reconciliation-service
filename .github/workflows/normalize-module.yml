@@ -1,0 +1,70 @@
+name: Normalize module path
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions:
+  contents: write
+
+jobs:
+  normalize:
+    if: github.event.pull_request.head.ref == 'agent/clean-identity-module-path'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out pull request branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Normalize module and imports
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          old='github.com/azamir911/identity-reconciliation-service'
+          new='identity-reconciliation-service'
+
+          mapfile -t files < <(grep -RIl --include='*.go' --include='go.mod' "$old" . || true)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo 'Module path is already normalized.'
+            exit 0
+          fi
+
+          for file in "${files[@]}"; do
+            sed -i "s|$old|$new|g" "$file"
+          done
+
+          gofmt -w .
+          ! grep -RIn --include='*.go' --include='go.mod' "$old" .
+          test "$(head -n 1 go.mod)" = 'module identity-reconciliation-service'
+
+          go vet ./...
+          go test ./...
+          go test -race ./...
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add go.mod cmd internal
+
+          if git diff --cached --quiet; then
+            echo 'No changes to commit.'
+            exit 0
+          fi
+
+          git commit -m 'Use repository-neutral Go module path'
+          git push
