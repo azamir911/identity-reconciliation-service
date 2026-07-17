@@ -12,7 +12,7 @@ package infrastructure
 import (
 	"sync"
 
-	"contentsquare/internal/domain"
+	"github.com/azamir911/identity-reconciliation-service/internal/domain"
 )
 
 // ComponentStats aggregates per logical user for incremental global metrics.

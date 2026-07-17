@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"contentsquare/internal/application"
-	"contentsquare/internal/infrastructure"
+	"github.com/azamir911/identity-reconciliation-service/internal/application"
+	"github.com/azamir911/identity-reconciliation-service/internal/infrastructure"
 )
 
 func newTestHandler() *Handler {
