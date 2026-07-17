@@ -1,151 +1,73 @@
 # Identity Reconciliation Service
 
-HTTP service that ingests events, links them into logical users via shared `userIds`, and exposes precomputed metrics. The implementation is in Go (`cmd/server`, `internal/…`).
+[![CI](https://github.com/azamir911/identity-reconciliation-service/actions/workflows/ci.yml/badge.svg)](https://github.com/azamir911/identity-reconciliation-service/actions/workflows/ci.yml)
+
+An in-memory HTTP service written in Go that reconciles events into logical users through shared identifiers and maintains aggregate metrics incrementally.
+
+The core challenge is dynamic graph connectivity: replacing an event's complete identifier list can merge previously separate users, split an existing user into multiple components, or do both in one update.
+
+## Highlights
+
+* Bipartite event-to-identifier graph
+* Correct merge and split handling after full identifier replacement
+* Incremental component metrics with O(1) metric reads
+* Thread-safe in-memory store protected by an RWMutex
+* Thin HTTP and application layers around isolated domain logic
+* Deterministic and randomized consistency tests
+* Race detector coverage in continuous integration
 
 ## Architecture
 
-The codebase is split into four layers under `internal/`:
-
-| Layer | Role |
-|-------|------|
-| **Domain** | Value types, validation, and pure predicates (e.g. bounced / cross-device definitions). No I/O, storage, or transport. |
-| **Application** | Thin orchestration: forwards use cases to the store. Keeps entrypoints stable if persistence changes later. |
-| **Infrastructure** | Authoritative in-memory state: bipartite indexes, connected-component labels, per-component aggregates, and global metric scalars. All graph walks and incremental accounting live here. |
-| **API** | HTTP decoding/encoding and status mapping. Handlers stay thin; they do not encode reconciliation or metric rules. |
-
-`cmd/server` wires dependencies and starts the listener.
-
-## Core data model
-
-The system stores a **bipartite relation** between **events** and **userIds**:
-
-- Each event holds the authoritative row: `id`, `source`, `event` (display/buy), and the **full** current `userIds` list.
-- A reverse index maps each `userId` to the set of events that currently reference it.
-
-There is **no** primary adjacency structure between events. Two events are in the same **logical user** iff they are connected in the bipartite graph by alternating **event → userId → event → …** paths—that is, iff they share identifiers transitively through `userIds`. Equivalently, a logical user is one connected component of that bipartite graph, projected onto events.
-
-## Reconciliation algorithm
-
-**Collect (create-only)**  
-If `id` is new, the event is inserted and the bipartite indexes are updated. The **rebuild set** is the union of all bipartite connected components that intersect the new event (computed by BFS in the current graph). For every distinct old component id touched by that set, global metrics are debited; component labels in the set are cleared; the set is repartitioned into new components with fresh ids; metrics are credited for each new component. Duplicate `id`: no-op (see API behavior).
-
-**Update**  
-For an existing event `E`:
-
-1. **Old reachable set:** BFS from `E` on the graph **before** changing its `userIds`.
-2. Apply the **full replacement** of `userIds` in the forward record and reverse index.
-3. **New reachable set:** BFS from `E` on the graph **after** the change.
-4. **Dirty seed** = union of old and new reachable sets; **expand** to the union of all bipartite components that intersect the seed (again, BFS on the current graph).
-5. Subtract metric contributions for all **old** component ids appearing on that rebuild set; clear those labels; repartition the rebuild set; add contributions for each **new** component.
-
-**Merges and splits**  
-An update can **merge** components (new `userIds` link `E` to events that were previously disconnected) or **split** them (removing shared ids breaks former paths). Replacing the entire list is the general case: the graph can both gain and lose edges at `E` in one step, so the implementation must handle split and merge without assuming monotonic connectivity.
-
-**Why not union-find as the primary strategy**  
-Union-find excels at a growing sequence of **unions**; it does not model **edge deletion** or **full list replacement** cleanly. Here, each update can remove links arbitrarily, which invalidates prior partitions in ways that are easier to reason about with **explicit BFS over the current bipartite graph** on a bounded **rebuild set**, rather than maintaining a dynamic connectivity structure with complex invariants.
-
-## Metrics strategy
-
-Metrics are **not** recomputed by scanning all events on `GET /metrics`.
-
-Each logical user (component) has a small **`ComponentStats`** aggregate (in infrastructure): display/buy counts (for bounced) and webpage/appscreen counts (for cross-device). **`domain.GlobalMetrics`** holds three scalars: `uniqueUsers`, `bouncedUsers`, `crossDeviceUsers`.
-
-On each successful collect or update, after identifying the rebuild set:
-
-- **Debit:** for each distinct old component id in that set, subtract its contribution from globals (unique: −1 per removed component; bounced/cross-device from predicates on stored stats), then drop the old stats.
-- **Credit:** after repartitioning, for each new component, aggregate stats from authoritative event rows in that component only (local to the component, not the full store), then add to globals.
-
-`GET /metrics` returns the precomputed struct—**O(1)** time and allocation.
-
-## State kept in memory
-
-Main structures in the store:
-
-- `events`: `id →` authoritative event record (`source`, `event`, `userIds`).
-- `byUser`: `userId →` set of `id` (bipartite reverse index).
-- `eventComponent`: `id →` component id (derived).
-- `components`: `componentId →` `ComponentStats` (derived).
-- `domain.GlobalMetrics` (stored in the store): three integers (derived, denormalized for reads).
-
-A monotonic `componentId` generator allocates new ids after each local rebuild.
-
-## Tradeoffs
-
-The design favors **correctness and a clear recomputation boundary** over a more sophisticated dynamic connectivity structure. Local BFS on a **closure of the dirty region** is straightforward to test, matches the assignment semantics (logical user = bipartite component), and avoids subtle bugs from partially updated union-find or incremental structures under arbitrary edge removal. Cost is extra work proportional to the size of affected components, which is acceptable for an in-memory service and typical assignment scale.
-
-## Complexity
-
-Let **V** be the number of events in the rebuild set and **E** the number of bipartite edges incident to those events in the current graph (roughly O(sum of `userIds` lengths in the set)).
-
-| Operation | Notes |
-|-----------|--------|
-| **Collect** | BFS to form rebuild set, then partition and aggregate within it—**O(V + E)** for the touched region; **O(1)** extra for globals update per old/new component count. |
-| **Update** | Two reachability scans before/after the edge change, plus one rebuild pass on the expanded set—still **O(V + E)** on the affected subgraph. |
-| **GET /metrics** | **O(1)** read of stored scalars. |
-
-Worst-case rebuild can involve a large component; that reflects the true cost of reconciling a dense cluster, not an artificial full-store scan on every read.
-
-## Validation and API behavior
-
-**`POST /collect` and `POST /update`** always respond with **HTTP 200** for normal POST handling. Invalid or non-mutating input is **dropped silently** (no error body contract):
-
-- Malformed JSON or unreadable body → no state change.
-- Collect: missing/invalid fields or enum values → no state change; **`userIds` must be non-empty** and **each entry must be a non-empty string**; **duplicate `id`** → no state change.
-- Update: missing/invalid payload (e.g. missing or empty `userIds`, or any empty string in the list), or **unknown `id`** → no state change.
-
-Wrong HTTP method on a route may yield **405**; the “always 200” rule applies to **invalid bodies and semantic no-ops** on collect/update, not to method misuse.
-
-**`GET /metrics`** returns JSON with `uniqueUsers`, `bouncedUsers`, `crossDeviceUsers` as defined in the API section below.
-
----
-
-## API
-
-All endpoints listen on the configured address (default `:8080`).
-
-### `POST /collect`
-
-Accepts a **single** JSON object. Creates the event if `id` is new. Does nothing if `id` already exists.
-
-```json
-{
-  "id": "...",
-  "source": "webpage|appscreen",
-  "event": "display|buy",
-  "userIds": ["..."]
-}
+```mermaid
+flowchart LR
+    HTTP[HTTP API] --> App[Application service]
+    App --> Store[In-memory store]
+    Store --> Events[Event index]
+    Store --> Users[Identifier reverse index]
+    Store --> Components[Component labels and stats]
+    Components --> Metrics[Global metrics]
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | string | Unique event identifier |
-| `source` | string | `webpage` or `appscreen` |
-| `event` | string | `display` or `buy` |
-| `userIds` | array of strings | Full list of user identifiers for this event |
+| Layer | Responsibility |
+| --- | --- |
+| Domain | Value types, validation, metric predicates, and response models |
+| Application | Stable use-case boundary between transport and storage |
+| Infrastructure | Graph indexes, connectivity, component rebuilding, and incremental metrics |
+| API | HTTP decoding, validation mapping, and JSON responses |
 
-**Response:** always `HTTP 200` for invalid body or duplicate `id` (silent drop). See [Validation and API behavior](#validation-and-api-behavior).
+## Data Model
 
-### `POST /update`
+The service stores a bipartite graph:
 
-Accepts a **single** JSON object. Replaces the full `userIds` list for an existing event.
+* Event nodes contain an event ID, source, event type, and the full current identifier list.
+* Identifier nodes connect all events that reference the same identifier.
+* A logical user is one connected component of the graph, projected onto events.
 
-```json
-{
-  "id": "...",
-  "userIds": ["..."]
-}
-```
+Connections are transitive. Two events belong to the same logical user even when they do not share an identifier directly, as long as an alternating event-to-identifier path connects them.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | string | Existing event |
-| `userIds` | array of strings | New full list (replaces previous) |
+## Reconciliation Strategy
 
-**Response:** always `HTTP 200` for invalid body or unknown `id` (silent drop). See [Validation and API behavior](#validation-and-api-behavior).
+### Collect
 
-### `GET /metrics`
+A new event is added to the forward and reverse indexes. The store identifies every connected component touched by the event, removes the old metric contributions for that region, repartitions it, and credits the new components.
 
-Returns aggregated metrics as JSON:
+Duplicate event IDs are treated as idempotent no-ops.
+
+### Update
+
+Updating an event replaces its identifier list completely:
+
+1. Find the reachable set before changing the indexes.
+2. Remove old reverse-index edges and add the new edges.
+3. Find the reachable set after the change.
+4. Expand the union into a graph-closed rebuild region.
+5. Remove old component contributions, repartition the region, and add the new contributions.
+
+This handles arbitrary edge deletion and insertion without relying on union-find, which is not a natural fit for dynamic splits.
+
+## Metrics
+
+`GET /metrics` returns:
 
 ```json
 {
@@ -155,9 +77,41 @@ Returns aggregated metrics as JSON:
 }
 ```
 
-- **uniqueUsers:** number of logical users (connected components in the bipartite event–`userId` graph).
-- **bouncedUsers:** logical users with exactly one `display` event and no `buy` events.
-- **crossDeviceUsers:** logical users with at least one `webpage` event and at least one `appscreen` event.
+* `uniqueUsers` is the number of connected components.
+* `bouncedUsers` counts components with exactly one display event and no buy events.
+* `crossDeviceUsers` counts components containing both webpage and appscreen events.
+
+Metrics are precomputed per component and maintained during local rebuilds. Reads are O(1) and do not scan all events.
+
+## API
+
+### `POST /collect`
+
+```json
+{
+  "id": "event-1",
+  "source": "webpage",
+  "event": "display",
+  "userIds": ["user-7", "device-12"]
+}
+```
+
+Creates a new event. Duplicate IDs and invalid messages are acknowledged without mutating state, matching fire-and-forget ingestion semantics.
+
+### `POST /update`
+
+```json
+{
+  "id": "event-1",
+  "userIds": ["user-7", "device-99"]
+}
+```
+
+Replaces the event's complete identifier list.
+
+### `GET /metrics`
+
+Returns the current aggregate metrics as JSON.
 
 ## Run
 
@@ -165,10 +119,56 @@ Returns aggregated metrics as JSON:
 go run ./cmd/server
 ```
 
-Optional: `ADDR` environment variable overrides the listen address (default `:8080`).
-
-## Test
+The service listens on `:8080` by default. Set `ADDR` to override it.
 
 ```bash
-go test ./...
+ADDR=:9090 go run ./cmd/server
 ```
+
+## Validation
+
+```bash
+make check
+```
+
+The validation target runs formatting verification, `go vet`, unit and integration tests, and the race detector.
+
+The test suite includes:
+
+* Validation and HTTP behavior
+* Multi-hop identifier reconciliation
+* Component merges and splits
+* Full-list replacement semantics
+* Incremental metrics compared with naive full recomputation
+* Fixed-seed randomized mutation workloads
+* Store invariant checks after every mutation
+
+## Complexity
+
+Let V be the events in the affected rebuild region and E the identifier edges incident to them.
+
+| Operation | Complexity |
+| --- | --- |
+| Collect or update | O(V + E) for the affected region |
+| Metrics read | O(1) |
+| Memory | O(total events + identifier edges + components) |
+
+A worst-case update can touch a large connected component. The implementation keeps that cost on writes so metric reads remain constant time.
+
+## Tradeoffs
+
+The store is intentionally in memory. A production distributed version would require durable event storage, partitioning, idempotency across processes, replay, observability, and a strategy for coordinating component ownership.
+
+## Project Layout
+
+```text
+cmd/server/              Process wiring and HTTP server
+internal/api/            HTTP transport and integration tests
+internal/application/    Use-case boundary
+internal/domain/         Validation and metric definitions
+internal/infrastructure/ Graph indexes, reconciliation, and consistency tests
+```
+
+## License
+
+MIT
