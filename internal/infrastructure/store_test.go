@@ -114,11 +114,11 @@ func TestUpdateReplacesFullUserIdsNotAppend(t *testing.T) {
 // on the bridge event, newReach (singleton), expandRebuildSet (two components),
 // and rebuildRegion debit/credit across a non-trivial split.
 //
-//        T (u1)
-//       / \
-//   L u1,u2 R u1,u3
-//       \ /
-//        B u2,u3  →  update B to [ux] only
+//	     T (u1)
+//	    / \
+//	L u1,u2 R u1,u3
+//	    \ /
+//	     B u2,u3  →  update B to [ux] only
 //
 // Before: one component {T,L,R,B}. After: {T,L,R} and {B}; uniqueUsers 1→2.
 func TestUpdateSplitsDiamondStress(t *testing.T) {
