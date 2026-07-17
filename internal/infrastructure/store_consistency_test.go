@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/azamir911/identity-reconciliation-service/internal/domain"
+	"identity-reconciliation-service/internal/domain"
 )
 
 // naiveGlobalMetrics recomputes GlobalMetrics from the current bipartite graph by

@@ -3,7 +3,7 @@ package infrastructure
 import (
 	"testing"
 
-	"github.com/azamir911/identity-reconciliation-service/internal/domain"
+	"identity-reconciliation-service/internal/domain"
 )
 
 func mustRec(id, src, typ string, users ...string) domain.EventRecord {

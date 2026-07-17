@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/azamir911/identity-reconciliation-service/internal/application"
-	"github.com/azamir911/identity-reconciliation-service/internal/domain"
+	"identity-reconciliation-service/internal/application"
+	"identity-reconciliation-service/internal/domain"
 )
 
 // Handler serves HTTP for collect, update, and metrics.

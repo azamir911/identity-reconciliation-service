@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/azamir911/identity-reconciliation-service/internal/api"
-	"github.com/azamir911/identity-reconciliation-service/internal/application"
-	"github.com/azamir911/identity-reconciliation-service/internal/infrastructure"
+	"identity-reconciliation-service/internal/api"
+	"identity-reconciliation-service/internal/application"
+	"identity-reconciliation-service/internal/infrastructure"
 )
 
 func main() {

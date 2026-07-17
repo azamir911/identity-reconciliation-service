@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/azamir911/identity-reconciliation-service/internal/application"
-	"github.com/azamir911/identity-reconciliation-service/internal/domain"
-	"github.com/azamir911/identity-reconciliation-service/internal/infrastructure"
+	"identity-reconciliation-service/internal/application"
+	"identity-reconciliation-service/internal/domain"
+	"identity-reconciliation-service/internal/infrastructure"
 )
 
 func postJSON(h *Handler, path, body string) *httptest.ResponseRecorder {
