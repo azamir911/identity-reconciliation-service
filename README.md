@@ -6,6 +6,8 @@ An in-memory HTTP service written in Go that reconciles events into logical user
 
 The core challenge is dynamic graph connectivity: replacing an event's complete identifier list can merge previously separate users, split an existing user into multiple components, or do both in one update.
 
+See [REQUIREMENTS.md](REQUIREMENTS.md) for the problem definition.
+
 ## Highlights
 
 * Bipartite event-to-identifier graph
